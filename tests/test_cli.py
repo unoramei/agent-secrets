@@ -1,5 +1,6 @@
 import json
 import os
+import re
 from pathlib import Path
 
 import jsonschema
@@ -9,6 +10,7 @@ from conftest import HAS_GIT, git
 import fakes
 from agent_secrets.cli import main
 from agent_secrets.rules import KEY_VALUE_RULE, RULES
+from agent_secrets.scanner import IGNORE_FILE, fingerprint
 
 SARIF_SCHEMA = json.loads((Path(__file__).parent / "sarif-schema-2.1.0.json").read_text(encoding="utf-8"))
 
@@ -116,6 +118,33 @@ def test_explicit_files_are_filtered(leaky_repo, capsys):
     repo, _ = leaky_repo
     assert main(["scan", str(repo / "src" / "app.py")]) == 0
     assert main(["scan", "--no-filter", "--no-git", str(repo / "src" / "app.py")]) == 1
+
+
+def test_baseline_hides_current_findings_only(leaky_repo, capsys, in_dir):
+    repo, secrets = leaky_repo
+    in_dir(repo)
+    ignore = repo / IGNORE_FILE
+    ignore.write_text("0123456789abcdef  # kept by hand")  # existing entry, no trailing newline
+
+    assert main(["baseline"]) == 0
+    out = capsys.readouterr().out
+    lines = ignore.read_text().splitlines()
+    assert lines[0] == "0123456789abcdef  # kept by hand"
+    assert len(lines) == 6 and all(re.fullmatch(r"[0-9a-f]{16}  # \S+ \S+", line) for line in lines[1:])
+    assert f"{fingerprint(secrets['db_pw'])}  # AGENTS.md url-credentials" in lines
+    assert "5 fingerprint(s)" in out and "rotate" in out
+    for value in secrets.values():
+        assert value not in out and value not in ignore.read_text()
+
+    assert main(["scan", "--no-git"]) == 0
+    assert main(["baseline"]) == 0  # nothing new: file untouched
+    assert ignore.read_text().splitlines() == lines
+    capsys.readouterr()
+
+    (repo / "CLAUDE.md").write_text(f"deploy key: {fakes.stripe()}\n")  # leaked after the baseline
+    assert main(["scan", "--no-git"]) == 1
+    out = capsys.readouterr().out
+    assert "stripe-live-key" in out and "1 secret(s) in 1 file(s)" in out
 
 
 def test_list(leaky_repo, capsys, in_dir):

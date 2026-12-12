@@ -253,6 +253,25 @@ def load_ignored(root: Path) -> Set[str]:
     return fps
 
 
+def add_to_ignore_file(root: Path, findings: Sequence[Finding]) -> int:
+    """Append the findings' fingerprints to ``root``'s ignore file. Returns how many were added."""
+    seen = load_ignored(root)
+    lines: List[str] = []
+    for f in findings:
+        if f.fingerprint not in seen:
+            seen.add(f.fingerprint)
+            # split/join: a file name with a newline must not become an ignore entry of its own
+            comment = " ".join(f"{f.display_path} {f.rule_id}".split())
+            lines.append(f"{f.fingerprint}  # {comment}")
+    if lines:
+        ignore = root / IGNORE_FILE
+        old = ignore.read_text(encoding="utf-8") if ignore.is_file() else ""
+        if old and not old.endswith("\n"):
+            old += "\n"
+        ignore.write_text(old + "\n".join(lines) + "\n", encoding="utf-8")
+    return len(lines)
+
+
 def ignore_dirs(start: Path) -> List[Path]:
     """``start`` and its parents up to the git repo root: each may hold an ignore file."""
     chain = [start.resolve(), *start.resolve().parents]

@@ -51,6 +51,7 @@ agent-secrets scan ~/code     # scan another directory
 agent-secrets list            # which files would be scanned
 agent-secrets fix             # show safe automatic fixes (dry run)
 agent-secrets fix --apply     # apply them
+agent-secrets baseline        # stop reporting today's findings, keep catching new ones
 agent-secrets --format json   # machine-readable output (contains fingerprints, never secrets)
 agent-secrets --format github # GitHub Actions ::error annotations
 agent-secrets --format sarif  # SARIF 2.1.0, for GitHub code scanning
@@ -124,6 +125,16 @@ Placeholders like `${GITHUB_TOKEN}`, `<your-key>`, `xxxx`, `op://vault/item` are
   ```
   3f9a1c0b7d2e4f6a  # test fixture, not a real key
   ```
+
+## Adopting it on a repo that already has findings
+
+`agent-secrets baseline` appends the fingerprint of every current finding to `.agent-secrets-ignore`
+(`<fingerprint>  # <path> <rule>`). After that `scan` exits `0` and only reports secrets added later,
+so you can turn on the pre-commit hook or CI check today and clean up at your own pace.
+
+A baseline hides findings, it does not fix them: the secrets are still in your files, so rotate them.
+A fingerprint is a short hash of the secret. For a random API key that reveals nothing, but a short or
+guessable password can be confirmed from it, so rotate those before you commit the ignore file.
 
 ## Found a secret? Do this, in this order
 

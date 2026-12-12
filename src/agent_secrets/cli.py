@@ -13,9 +13,9 @@ from typing import List, Optional, Sequence
 from . import __version__
 from .fixer import manual_steps, plan
 from .report import Style, print_github, print_json, print_sarif, print_text
-from .scanner import collect_files, scan
+from .scanner import IGNORE_FILE, add_to_ignore_file, collect_files, scan
 
-COMMANDS = ("scan", "fix", "list")
+COMMANDS = ("scan", "fix", "list", "baseline")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -42,6 +42,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_list = sub.add_parser("list", help="list the agent files that would be scanned")
     p_list.add_argument("path", nargs="?", default=".")
+
+    p_base = sub.add_parser("baseline", help=f"stop reporting today's findings (writes {IGNORE_FILE})")
+    p_base.add_argument("path", nargs="?", default=".")
     return parser
 
 
@@ -115,6 +118,21 @@ def cmd_list(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_baseline(args: argparse.Namespace) -> int:
+    root = Path(args.path)
+    if not root.is_dir():
+        print(f"agent-secrets: not a directory: {root}", file=sys.stderr)
+        return 2
+    s = Style(sys.stdout)
+    added = add_to_ignore_file(root, scan([root], check_git=False).findings)
+    if not added:
+        print(s.green("ok Nothing to baseline."))
+        return 0
+    print(f"Added {added} fingerprint(s) to {(root / IGNORE_FILE).as_posix()}. `scan` no longer reports them.")
+    print(s.yellow("These secrets are still in your files: rotate them and take them out."))
+    return 0
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(_normalize_argv(sys.argv[1:] if argv is None else argv))
@@ -122,6 +140,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return cmd_fix(args)
     if args.command == "list":
         return cmd_list(args)
+    if args.command == "baseline":
+        return cmd_baseline(args)
     return cmd_scan(args)
 
 
