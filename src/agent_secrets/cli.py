@@ -12,7 +12,7 @@ from typing import List, Optional, Sequence
 
 from . import __version__
 from .fixer import manual_steps, plan
-from .report import Style, print_github, print_json, print_text
+from .report import Style, print_github, print_json, print_sarif, print_text
 from .scanner import collect_files, scan
 
 COMMANDS = ("scan", "fix", "list")
@@ -29,8 +29,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_scan = sub.add_parser("scan", help="scan for secrets (default command)")
     p_scan.add_argument("paths", nargs="*", default=["."], help="directories or files (default: .)")
-    p_scan.add_argument("--format", choices=("text", "json", "github"), default="text",
-                        help="github = GitHub Actions ::error annotations")
+    p_scan.add_argument("--format", choices=("text", "json", "github", "sarif"), default="text",
+                        help="github = GitHub Actions ::error annotations, sarif = GitHub code scanning")
     p_scan.add_argument("--no-filter", action="store_true",
                         help="scan given files even if they don't look like agent files")
     p_scan.add_argument("--no-git", action="store_true", help="don't check whether files are tracked by git")
@@ -63,6 +63,8 @@ def cmd_scan(args: argparse.Namespace) -> int:
         print_json(result)
     elif args.format == "github":
         print_github(result)
+    elif args.format == "sarif":
+        print_sarif(result)
     else:
         print_text(result, quiet=args.quiet)
     return 1 if result.findings else 0

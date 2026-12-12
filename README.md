@@ -53,6 +53,7 @@ agent-secrets fix             # show safe automatic fixes (dry run)
 agent-secrets fix --apply     # apply them
 agent-secrets --format json   # machine-readable output (contains fingerprints, never secrets)
 agent-secrets --format github # GitHub Actions ::error annotations
+agent-secrets --format sarif  # SARIF 2.1.0, for GitHub code scanning
 ```
 
 Exit codes: `0` clean, `1` secrets found, `2` usage error.
@@ -82,6 +83,17 @@ Findings show up as error annotations on the pull request diff. Without the acti
 
 ```yaml
 - run: pipx run --spec git+https://github.com/unoramei/agent-secrets agent-secrets
+```
+
+To get alerts in the repository's **Security > Code scanning** tab, upload the SARIF report
+(the job needs `permissions: security-events: write`):
+
+```yaml
+- run: pipx run --spec git+https://github.com/unoramei/agent-secrets agent-secrets --format sarif > agent-secrets.sarif
+  continue-on-error: true   # exit code 1 = secrets found; still upload the report
+- uses: github/codeql-action/upload-sarif@v3
+  with:
+    sarif_file: agent-secrets.sarif
 ```
 
 ## What it scans

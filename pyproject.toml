@@ -19,7 +19,7 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=7"]
+dev = ["pytest>=7", "jsonschema>=4"]  # jsonschema: validates --format sarif output in tests
 
 [project.scripts]
 agent-secrets = "agent_secrets.cli:main"

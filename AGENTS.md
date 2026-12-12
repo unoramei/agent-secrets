@@ -26,10 +26,11 @@ python -m agent_secrets .      # dogfood: scan this repo (must exit 0)
 | `src/agent_secrets/files.py` | `AGENT_FILE_PATTERN`: which files are "agent files"; discovery |
 | `src/agent_secrets/scanner.py` | Parses JSON/JSONC/TOML structurally (gives `context` like `permissions.allow[2]`), falls back to line scan; `Finding`; git-tracked check; ignore file |
 | `src/agent_secrets/fixer.py` | Safe automatic fixes (permission rules, `.gitignore`) |
-| `src/agent_secrets/report.py` | Text / JSON / GitHub annotation output |
+| `src/agent_secrets/report.py` | Text / JSON / GitHub annotation / SARIF output |
 | `src/agent_secrets/cli.py` | `scan` (default), `fix`, `list` |
 | `action.yml` | Composite GitHub Action: installs this checkout, runs `scan --format github`; exercised by `.github/workflows/self-test.yml` |
 | `tests/fakes.py` | Builds fake secrets at runtime |
+| `tests/sarif-schema-2.1.0.json` | Vendored OASIS SARIF schema (errata01); `test_sarif_output` validates against it |
 
 ## Hard rules
 

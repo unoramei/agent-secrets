@@ -5,10 +5,15 @@ from __future__ import annotations
 import json
 import os
 import sys
+from pathlib import Path
 from typing import Dict, List, Optional, TextIO
+from urllib.parse import quote
 
 from . import __version__
+from .rules import KEY_VALUE_RULE, RULES
 from .scanner import Finding, ScanResult
+
+SARIF_SCHEMA_URI = "https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json"
 
 
 class Style:
@@ -62,6 +67,12 @@ def print_json(result: ScanResult, stream: Optional[TextIO] = None) -> None:
     stream.write(json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
 
 
+def _message(f: Finding) -> str:
+    """One-line description of a finding for CI output. Redacted, like everything else."""
+    where = f" at {f.context}" if f.context else ""
+    return f"{f.description}: {f.redacted}{where}. {f.hint}"
+
+
 def _gh_escape(value: str, prop: bool = False) -> str:
     """Escape for a GitHub workflow command, so scanned file content can't inject commands."""
     value = value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
@@ -72,7 +83,45 @@ def print_github(result: ScanResult, stream: Optional[TextIO] = None) -> None:
     """GitHub Actions annotations: one ``::error`` per finding, shown on the PR diff."""
     stream = stream or sys.stdout
     for f in result.findings:
-        where = f" at {f.context}" if f.context else ""
-        message = f"{f.description}: {f.redacted}{where}. {f.hint}"
         stream.write(f"::error file={_gh_escape(f.display_path, True)},line={f.line},"
-                     f"title={_gh_escape(f.rule_id, True)}::{_gh_escape(message)}\n")
+                     f"title={_gh_escape(f.rule_id, True)}::{_gh_escape(_message(f))}\n")
+
+
+def _sarif_uri(display_path: str) -> str:
+    path = Path(display_path)
+    return path.as_uri() if path.is_absolute() else quote(display_path)
+
+
+def print_sarif(result: ScanResult, stream: Optional[TextIO] = None) -> None:
+    """SARIF 2.1.0, for GitHub code scanning. Never contains a full secret."""
+    stream = stream or sys.stdout
+    rules = (*RULES, KEY_VALUE_RULE)
+    index = {rule.id: i for i, rule in enumerate(rules)}
+    payload = {
+        "$schema": SARIF_SCHEMA_URI,
+        "version": "2.1.0",
+        "runs": [{
+            "tool": {"driver": {
+                "name": "agent-secrets",
+                "version": __version__,
+                "informationUri": "https://github.com/unoramei/agent-secrets",
+                "rules": [{"id": rule.id,
+                           "shortDescription": {"text": rule.description},
+                           "defaultConfiguration": {"level": "error"}} for rule in rules],
+            }},
+            "results": [{
+                "ruleId": f.rule_id,
+                "ruleIndex": index[f.rule_id],
+                "level": "error",
+                "message": {"text": _message(f)},
+                "locations": [{"physicalLocation": {
+                    "artifactLocation": {"uri": _sarif_uri(f.display_path)},
+                    "region": {"startLine": f.line},
+                }}],
+                # same secret in the same place stays one alert across runs
+                "partialFingerprints": {"secretHash/v1": f.fingerprint},
+            } for f in result.findings],
+        }],
+    }
+    # ASCII-only (default ensure_ascii): `> results.sarif` stays valid UTF-8 on a cp1252 console
+    stream.write(json.dumps(payload, indent=2) + "\n")

@@ -1,11 +1,16 @@
 import json
 import os
+from pathlib import Path
 
+import jsonschema
 import pytest
 from conftest import HAS_GIT, git
 
 import fakes
 from agent_secrets.cli import main
+from agent_secrets.rules import KEY_VALUE_RULE, RULES
+
+SARIF_SCHEMA = json.loads((Path(__file__).parent / "sarif-schema-2.1.0.json").read_text(encoding="utf-8"))
 
 
 @pytest.fixture
@@ -61,6 +66,39 @@ def test_github_annotations_escape_file_content(tmp_path, capsys, in_dir):
     assert main(["scan", "--format", "github", "--no-git"]) == 1
     lines = capsys.readouterr().out.splitlines()
     assert len(lines) == 1 and lines[0].startswith("::error file=.mcp.json,") and "%0A" in lines[0]
+
+
+def test_sarif_output(leaky_repo, capsys, in_dir):
+    repo, secrets = leaky_repo
+    in_dir(repo)
+    assert main(["scan", "--format", "sarif", "--no-git"]) == 1
+    raw = capsys.readouterr().out
+    sarif = json.loads(raw)
+    jsonschema.validate(sarif, SARIF_SCHEMA)
+    assert sarif["version"] == "2.1.0"
+    run = sarif["runs"][0]
+    rules = run["tool"]["driver"]["rules"]
+    assert [r["id"] for r in rules] == [r.id for r in RULES] + [KEY_VALUE_RULE.id]
+    assert all(r["shortDescription"]["text"] for r in rules)
+    assert len(run["results"]) == 5
+    for res in run["results"]:
+        assert rules[res["ruleIndex"]]["id"] == res["ruleId"]
+    locations = {(res["locations"][0]["physicalLocation"]["artifactLocation"]["uri"],
+                  res["locations"][0]["physicalLocation"]["region"]["startLine"]) for res in run["results"]}
+    assert ("AGENTS.md", 5) in locations and (".claude/settings.local.json", 5) in locations
+    for value in secrets.values():
+        assert value not in raw  # never a full secret
+    raw.encode("ascii")  # safe to redirect into a file on any console encoding
+
+
+def test_sarif_clean_run_is_valid(tmp_path, capsys):
+    """Code scanning needs a valid file with empty results to close old alerts."""
+    (tmp_path / "AGENTS.md").write_text("# nothing secret here\n")
+    assert main(["scan", str(tmp_path), "--format", "sarif"]) == 0
+    sarif = json.loads(capsys.readouterr().out)
+    jsonschema.validate(sarif, SARIF_SCHEMA)
+    assert sarif["runs"][0]["results"] == []
+    assert len(sarif["runs"][0]["tool"]["driver"]["rules"]) == len(RULES) + 1
 
 
 def test_clean_exit_zero(tmp_path, capsys):
