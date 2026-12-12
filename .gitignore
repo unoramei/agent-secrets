@@ -1,0 +1,10 @@
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.venv/
+dist/
+build/
+
+# agent-secrets: local AI agent files (may contain secrets)
+.claude/settings.local.json
+CLAUDE.local.md

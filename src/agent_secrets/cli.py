@@ -1,0 +1,127 @@
+"""Command-line interface.
+
+Exit codes: 0 = clean, 1 = secrets found, 2 = usage error.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+from typing import List, Optional, Sequence
+
+from . import __version__
+from .fixer import manual_steps, plan
+from .report import Style, print_github, print_json, print_text
+from .scanner import collect_files, scan
+
+COMMANDS = ("scan", "fix", "list")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="agent-secrets",
+        description="Find API keys and passwords leaked into AI coding agent files "
+                    "(.claude/, .cursor/, .mcp.json, AGENTS.md, ...).",
+    )
+    parser.add_argument("--version", action="version", version=f"agent-secrets {__version__}")
+    sub = parser.add_subparsers(dest="command")
+
+    p_scan = sub.add_parser("scan", help="scan for secrets (default command)")
+    p_scan.add_argument("paths", nargs="*", default=["."], help="directories or files (default: .)")
+    p_scan.add_argument("--format", choices=("text", "json", "github"), default="text",
+                        help="github = GitHub Actions ::error annotations")
+    p_scan.add_argument("--no-filter", action="store_true",
+                        help="scan given files even if they don't look like agent files")
+    p_scan.add_argument("--no-git", action="store_true", help="don't check whether files are tracked by git")
+    p_scan.add_argument("-q", "--quiet", action="store_true", help="only print findings")
+
+    p_fix = sub.add_parser("fix", help="show (or --apply) safe automatic fixes")
+    p_fix.add_argument("path", nargs="?", default=".")
+    p_fix.add_argument("--apply", action="store_true", help="actually change files")
+
+    p_list = sub.add_parser("list", help="list the agent files that would be scanned")
+    p_list.add_argument("path", nargs="?", default=".")
+    return parser
+
+
+def _normalize_argv(argv: Sequence[str]) -> List[str]:
+    argv = list(argv)
+    if not argv or (argv[0] not in COMMANDS and argv[0] not in ("-h", "--help", "--version")):
+        argv.insert(0, "scan")
+    return argv
+
+
+def cmd_scan(args: argparse.Namespace) -> int:
+    targets = [Path(p) for p in args.paths]
+    for t in targets:
+        if not t.exists():
+            print(f"agent-secrets: no such file or directory: {t}", file=sys.stderr)
+            return 2
+    result = scan(targets, filter_files=not args.no_filter, check_git=not args.no_git)
+    if args.format == "json":
+        print_json(result)
+    elif args.format == "github":
+        print_github(result)
+    else:
+        print_text(result, quiet=args.quiet)
+    return 1 if result.findings else 0
+
+
+def cmd_fix(args: argparse.Namespace) -> int:
+    root = Path(args.path)
+    if not root.is_dir():
+        print(f"agent-secrets: not a directory: {root}", file=sys.stderr)
+        return 2
+    s = Style(sys.stdout)
+    result = scan([root])
+    fixes = plan(root, result.findings)
+    manual = manual_steps(result.findings, fixes)
+
+    if not fixes and not manual:
+        print(s.green("ok Nothing to fix."))
+        return 0
+
+    rotate = sorted({f.display_path for f in result.findings if f.tracked})
+    if rotate:
+        print(s.red(s.bold("ROTATE FIRST if these files were ever committed (git history keeps the secrets):")))
+        for p in rotate:
+            print(s.red(f"  - {p}"))
+        print()
+
+    if fixes:
+        print(s.bold("Automatic fixes" + ("" if args.apply else " (dry run, add --apply)") + ":"))
+        for fx in fixes:
+            if args.apply:
+                fx.apply()
+                print(s.green("  done ") + fx.description)
+            else:
+                print("  - " + fx.description)
+        print()
+
+    if manual:
+        print(s.bold("Manual steps:"))
+        for f in manual:
+            print(f"  - {f.display_path}:{f.line} {s.yellow(f.rule_id)} {f.redacted}")
+            print(s.dim(f"      {f.hint}"))
+    return 0
+
+
+def cmd_list(args: argparse.Namespace) -> int:
+    for p, _ in collect_files([Path(args.path)]):
+        print(p.as_posix())
+    return 0
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(_normalize_argv(sys.argv[1:] if argv is None else argv))
+    if args.command == "fix":
+        return cmd_fix(args)
+    if args.command == "list":
+        return cmd_list(args)
+    return cmd_scan(args)
+
+
+if __name__ == "__main__":  # pragma: no cover
+    sys.exit(main())

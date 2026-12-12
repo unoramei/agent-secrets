@@ -1,0 +1,7 @@
+- id: agent-secrets
+  name: agent-secrets (secrets in AI agent config files)
+  description: Blocks commits that leak API keys or passwords into .claude/, .cursor/, .mcp.json, AGENTS.md and similar files.
+  entry: agent-secrets scan --quiet
+  language: python
+  pass_filenames: true
+  files: '(^|/)\.(claude|cursor|codex|gemini|windsurf|continue|roo|kiro|opencode|amazonq|clinerules)/|(^|/)(AGENTS\.md|CLAUDE(\.local)?\.md|GEMINI\.md|\.mcp\.json|mcp\.json|claude_desktop_config\.json|opencode\.jsonc?|\.cursorrules|\.windsurfrules|\.clinerules|\.aider\.conf\.ya?ml)$|(^|/)\.vscode/mcp\.json$|(^|/)\.zed/settings\.json$|(^|/)\.github/copilot-instructions\.md$'

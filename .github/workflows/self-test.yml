@@ -1,0 +1,49 @@
+name: self-test
+
+# Runs action.yml from this checkout against a fixture that contains a fake secret.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  action:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build a fixture with a fake secret
+        shell: bash
+        # Assembled at runtime: no literal secret may live in this repo (AGENTS.md rule 1).
+        run: |
+          mkdir fixture
+          printf 'psql postgres://admin:%s@db.internal/app\n' "Pq9${RANDOM}aZ8xY7" > fixture/AGENTS.md
+
+      - name: Scan the fixture (must fail)
+        id: scan
+        uses: ./
+        continue-on-error: true
+        with:
+          path: fixture
+
+      - name: Assert the action failed
+        shell: bash
+        env:
+          OUTCOME: ${{ steps.scan.outcome }}
+        run: test "$OUTCOME" = "failure"
+
+      - name: fail-on-findings=false must pass
+        uses: ./
+        with:
+          path: fixture
+          fail-on-findings: "false"
+
+      - name: A clean directory must pass
+        uses: ./
+        with:
+          path: src

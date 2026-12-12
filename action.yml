@@ -1,0 +1,44 @@
+name: agent-secrets
+description: Find API keys and passwords leaked into AI coding agent files (.claude/, .cursor/, .mcp.json, AGENTS.md).
+branding:
+  icon: lock
+  color: red
+
+inputs:
+  path:
+    description: Directory or file to scan.
+    default: "."
+  fail-on-findings:
+    description: Fail the step when secrets are found. Findings are annotated either way.
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - id: python
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.x"
+        update-environment: false  # leave the caller's own Python on PATH untouched
+
+    - name: Install agent-secrets from this action's checkout
+      shell: bash
+      env:
+        PY: ${{ steps.python.outputs.python-path }}
+        # not $GITHUB_ACTION_PATH: after the `uses:` step above it can point at that action
+        ACTION_PATH: ${{ github.action_path }}
+      run: '"$PY" -m pip install --quiet --disable-pip-version-check "$ACTION_PATH"'
+
+    - name: Scan
+      shell: bash
+      env:  # inputs go through env, never into the script text (script injection)
+        PY: ${{ steps.python.outputs.python-path }}
+        SCAN_PATH: ${{ inputs.path }}
+        FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
+        PYTHONUTF8: "1"  # Windows pipes default to cp1252: garbled or crashing on non-Latin paths
+      run: |
+        code=0
+        "$PY" -m agent_secrets scan --format github -- "$SCAN_PATH" || code=$?
+        # 1 = secrets found; anything else (2 = bad path, crash) always fails
+        if [ "$code" -eq 1 ] && [ "$FAIL_ON_FINDINGS" != "true" ]; then code=0; fi
+        exit "$code"
