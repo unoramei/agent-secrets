@@ -54,6 +54,7 @@ agent-secrets fix             # show safe automatic fixes (dry run)
 agent-secrets fix --apply     # apply them
 agent-secrets baseline        # stop reporting today's findings, keep catching new ones
 agent-secrets --global        # scan your home directory config (~/.claude.json, ...) instead
+agent-secrets --history       # scan every past version of agent files, with the commit that added each secret
 agent-secrets --format json   # machine-readable output (contains fingerprints, never secrets)
 agent-secrets --format github # GitHub Actions ::error annotations
 agent-secrets --format sarif  # SARIF 2.1.0, for GitHub code scanning

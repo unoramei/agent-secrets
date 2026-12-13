@@ -45,7 +45,7 @@ def print_text(result: ScanResult, stream: Optional[TextIO] = None, quiet: bool 
         flag = s.red(" [tracked by git!]") if items[0].tracked else ""
         w(s.bold(display) + flag + "\n")
         for f in items:
-            where = f"  {f.context}" if f.context else ""
+            where = (f"  {f.context}" if f.context else "") + (f"  (commit {f.commit[:7]})" if f.commit else "")
             w(f"  L{f.line:<4} {s.yellow(f'{f.rule_id:<28}')} {f.redacted}{s.dim(where)}\n")
             w(s.dim(f"        -> {f.hint}\n"))
         w("\n")

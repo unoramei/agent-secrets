@@ -38,7 +38,7 @@ and print the `export VAR_NAME=...` line the user must add to their shell / secr
 - Only for clients known to expand env vars; table of client -> syntax in `fixer.py`.
 - **Done when:** dry-run shows the diff; `--apply` rewrites JSON preserving key order.
 
-### T6. Git history scan
+### T6. Git history scan (done)
 `agent-secrets scan --history` runs over every past version of agent files
 (`git log -p --all -- <agent files>`), reporting the commit that introduced each secret.
 - **Done when:** a test repo where a secret was committed then deleted is still reported, with

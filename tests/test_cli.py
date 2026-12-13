@@ -382,3 +382,57 @@ def test_no_color_when_not_tty(leaky_repo, capsys):
     repo, _ = leaky_repo
     main([str(repo), "--no-git"])
     assert "\033[" not in capsys.readouterr().out
+
+
+def commit_all(repo, message):
+    git(repo, "add", "-A")
+    git(repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", message)
+    return subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True).stdout.strip()
+
+
+@pytest.fixture
+def repo_with_history(tmp_path):
+    """A secret committed in .mcp.json, kept for one more commit, then deleted. One in src/ too."""
+    tok, code_tok = fakes.github(), fakes.openai()
+    git(tmp_path, "init", "-q")
+    mcp = tmp_path / ".mcp.json"
+    mcp.write_text(json.dumps({"mcpServers": {"gh": {"env": {"GITHUB_TOKEN": tok}}}}, indent=2))
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "app.py").write_text(f'KEY = "{code_tok}"\n')
+    first = commit_all(tmp_path, "add servers")
+    mcp.write_text(json.dumps({"mcpServers": {"gh": {"command": "npx", "env": {"GITHUB_TOKEN": tok}}}}, indent=2))
+    commit_all(tmp_path, "add command")
+    mcp.write_text(json.dumps({"mcpServers": {"gh": {"command": "npx", "env": {"GITHUB_TOKEN": "${GITHUB_TOKEN}"}}}}))
+    commit_all(tmp_path, "remove the token")
+    return tmp_path, first, (tok, code_tok)
+
+
+@pytest.mark.skipif(not HAS_GIT, reason="git not installed")
+def test_history_reports_a_deleted_secret_once_with_the_commit_that_added_it(repo_with_history, capsys):
+    repo, first, secrets = repo_with_history
+    assert main(["scan", str(repo), "-q"]) == 0  # today's files are clean
+    capsys.readouterr()
+
+    assert main(["scan", str(repo), "--history", "--format", "json"]) == 1
+    raw = capsys.readouterr().out
+    findings = json.loads(raw)["findings"]
+    assert [(f["path"], f["rule"], f["commit"]) for f in findings] == [(".mcp.json", "github-token", first)]
+    for value in secrets:
+        assert value not in raw
+
+    assert main(["scan", str(repo), "--history"]) == 1
+    out = capsys.readouterr().out
+    assert f"commit {first[:7]}" in out and "ROTATE" in out
+
+
+@pytest.mark.skipif(not HAS_GIT, reason="git not installed")
+def test_history_respects_the_ignore_file(repo_with_history, capsys):
+    repo, _, (tok, _) = repo_with_history
+    (repo / IGNORE_FILE).write_text(fingerprint(tok) + "\n")
+    assert main(["scan", str(repo), "--history", "-q"]) == 0
+
+
+def test_history_needs_a_git_repo_and_no_global(tmp_path, capsys):
+    assert main(["scan", str(tmp_path), "--history"]) == 2
+    assert "not a git repository" in capsys.readouterr().err
+    assert main(["scan", "--global", "--history"]) == 2

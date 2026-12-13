@@ -9,9 +9,9 @@ import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterator, List, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Set, Tuple
 
-from .files import discover, is_agent_file, read_text
+from .files import decode_text, discover, is_agent_file, read_text
 from .rules import (
     KEY_VALUE_RULE,
     Rule,
@@ -38,6 +38,7 @@ class Finding:
     secret: str = field(repr=False)
     context: Optional[str] = None   # e.g. "permissions.allow[3]"
     tracked: Optional[bool] = None  # tracked by git? None = unknown
+    commit: Optional[str] = None    # `scan --history`: the commit that added it
 
     @property
     def fingerprint(self) -> str:
@@ -62,6 +63,7 @@ class Finding:
             "redacted": self.redacted,
             "fingerprint": self.fingerprint,
             "tracked_by_git": self.tracked,
+            "commit": self.commit,
             "hint": self.hint,
         }
 
@@ -91,7 +93,10 @@ def hint_for(f: Finding) -> str:
         tip = "Agent instruction files are read by agents and often committed. Never put credentials in them."
     else:
         tip = "Move this secret to an environment variable or a secret manager."
-    if f.tracked:
+    if f.commit:
+        tip = (f"In git history since commit {f.commit[:7]}: ROTATE this secret, "
+               "removing it from the file does not erase history. " + tip)
+    elif f.tracked:
         tip = ("File is tracked by git: if it was ever committed, ROTATE this secret first, "
                "deleting it won't erase git history. " + tip)
     return tip
@@ -286,6 +291,70 @@ def ignore_dirs(start: Path) -> List[Path]:
 class ScanResult:
     files: List[Path]
     findings: List[Finding]
+
+
+def git_root(path: Path) -> Optional[Path]:
+    try:
+        proc = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=str(path),
+                              capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return Path(proc.stdout.strip()) if proc.returncode == 0 else None
+
+
+def history_versions(repo: Path) -> List[Tuple[str, str, str]]:
+    """``(commit, path, blob)`` for each agent-file version a commit added, oldest first, each blob once."""
+    # shortcut: merge commits are skipped (no -m), so a secret typed only into a merge resolution is missed
+    proc = subprocess.run(["git", "log", "--all", "--reverse", "--no-renames", "--raw", "--no-abbrev",
+                           "--format=%x01%H", "-z"], cwd=str(repo), capture_output=True)
+    versions: List[Tuple[str, str, str]] = []
+    seen: Set[str] = set()
+    commit = ""
+    tokens = iter(proc.stdout.decode("utf-8", errors="replace").split("\0"))
+    for token in tokens:
+        token = token.lstrip("\n")
+        if token.startswith("\x01"):
+            commit = token[1:]
+        elif token.startswith(":"):  # ":100644 100644 <old blob> <new blob> M", then the path
+            blob, path = token.split()[3], next(tokens, "")
+            if blob.strip("0") and blob not in seen and is_agent_file(path):  # all zeros: deleted
+                seen.add(blob)
+                versions.append((commit, path, blob))
+    return versions
+
+
+def read_blobs(repo: Path, blobs: Sequence[str]) -> Dict[str, bytes]:
+    proc = subprocess.run(["git", "cat-file", "--batch"], cwd=str(repo), capture_output=True,
+                          input="".join(b + "\n" for b in blobs).encode())
+    out, data, pos = {}, proc.stdout, 0
+    for blob in blobs:  # each answer: "<blob> blob <size>\n<content>\n", or "<blob> missing\n"
+        end = data.find(b"\n", pos)
+        if end == -1:
+            break
+        header = data[pos:end].split()
+        pos = end + 1
+        if len(header) == 3:
+            size = int(header[2])
+            out[blob] = data[pos:pos + size]
+            pos += size + 1
+    return out
+
+
+def scan_history(repo: Path) -> ScanResult:
+    """Every version of every agent file in the repo's history. Each secret once, with the commit that added it."""
+    ignored: Set[str] = load_ignored(repo)
+    versions = history_versions(repo)
+    contents = read_blobs(repo, [blob for _, _, blob in versions])
+    findings: List[Finding] = []
+    reported: Set[Tuple[str, str]] = set()
+    for commit, path, blob in versions:
+        for f in scan_text(decode_text(contents.get(blob, b"")), repo / path, path):
+            if f.fingerprint in ignored or (path, f.secret) in reported:
+                continue
+            reported.add((path, f.secret))
+            f.commit, f.tracked = commit, True
+            findings.append(f)
+    return ScanResult(sorted({repo / p for _, p, _ in versions}), findings)
 
 
 def _display(path: Path) -> str:
