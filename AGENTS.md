@@ -25,7 +25,7 @@ python -m agent_secrets .      # dogfood: scan this repo (must exit 0)
 | `src/agent_secrets/rules.py` | Secret regexes (`RULES`), placeholder filter, secret-looking config keys |
 | `src/agent_secrets/files.py` | `AGENT_FILE_PATTERN`: which files are "agent files"; discovery; `global_files()`: user-level config for `scan --global` |
 | `src/agent_secrets/scanner.py` | Parses JSON/JSONC/TOML structurally (gives `context` like `permissions.allow[2]`), falls back to line scan; `Finding`; git-tracked check; ignore file |
-| `src/agent_secrets/fixer.py` | Safe automatic fixes (permission rules, `.gitignore`) |
+| `src/agent_secrets/fixer.py` | Safe automatic fixes (permission rules, `.mcp.json` secrets to `${VAR}`, `.gitignore`); `ENV_REFERENCE`: which MCP files get `${VAR}` |
 | `src/agent_secrets/report.py` | Text / JSON / GitHub annotation / SARIF output |
 | `src/agent_secrets/cli.py` | `scan` (default), `fix`, `list`, `baseline` |
 | `action.yml` | Composite GitHub Action: installs this checkout, runs `scan --format github`; exercised by `.github/workflows/self-test.yml` |

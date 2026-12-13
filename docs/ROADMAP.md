@@ -32,7 +32,7 @@ Claude Desktop's `claude_desktop_config.json` (macOS + Windows + Linux paths).
 
 ## v0.3: smarter fixes
 
-### T5. Auto-fix MCP env literals
+### T5. Auto-fix MCP env literals (done)
 For `.mcp.json` (Claude Code expands `${VAR}`), offer: replace the literal with `"${VAR_NAME}"`
 and print the `export VAR_NAME=...` line the user must add to their shell / secret manager.
 - Only for clients known to expand env vars; table of client -> syntax in `fixer.py`.

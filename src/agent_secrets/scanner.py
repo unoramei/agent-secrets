@@ -85,7 +85,8 @@ def hint_for(f: Finding) -> str:
         tip = ("Saved by an 'always allow' approval. Remove this rule "
                "(`agent-secrets fix`) and pass the secret via an environment variable.")
     elif ".env." in f".{ctx}." or ".headers." in f".{ctx}.":
-        tip = 'Hard-coded credential in an MCP config. Reference an env variable instead, e.g. "${MY_TOKEN}".'
+        tip = ('Hard-coded credential in an MCP config. Reference an env variable instead, e.g. "${MY_TOKEN}" '
+               "(`agent-secrets fix` does this for .mcp.json).")
     elif name.endswith(".md") or name.startswith("."):
         tip = "Agent instruction files are read by agents and often committed. Never put credentials in them."
     else:

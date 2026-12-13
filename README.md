@@ -34,7 +34,8 @@ x 3 secret(s) in 2 file(s). Run `agent-secrets fix` to see suggested fixes.
   `mcpServers.github.env.GITHUB_TOKEN`, not just a line number.
 - **Knows git.** Flags secrets in tracked files: deleting them is not enough, you must rotate.
 - **Never prints your secrets.** Output shows only a short prefix and the length.
-- **Fixes what's safe to fix.** Removes leaked permission rules, hardens `.gitignore`. Dry run by default.
+- **Fixes what's safe to fix.** Removes leaked permission rules, replaces secrets in `.mcp.json`
+  `env` / `headers` with `${VAR}` references, hardens `.gitignore`. Dry run by default.
 
 ## Install
 
@@ -155,9 +156,9 @@ guessable password can be confirmed from it, so rotate those before you commit t
 
 1. **Rotate it** at the provider. If the file was ever committed or pushed, the secret is in git history,
    so deleting the line does not help.
-2. Run `agent-secrets fix --apply`.
-3. Move the secret to an environment variable or a secret manager, and reference it
-   (`"${GITHUB_TOKEN}"` in `.mcp.json`).
+2. Run `agent-secrets fix`. In `.mcp.json` it turns each `env` / `headers` secret into a reference
+   (`"${GITHUB_TOKEN}"`, which Claude Code expands) and lists the `export` lines you need.
+3. Put the new value in that environment variable or a secret manager, then run `agent-secrets fix --apply`.
 
 ## Built with agents
 

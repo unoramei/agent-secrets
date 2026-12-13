@@ -120,6 +120,8 @@ def cmd_fix(args: argparse.Namespace) -> int:
                 print(s.green("  done ") + fx.description)
             else:
                 print("  - " + fx.description)
+            for line in fx.details:
+                print(s.dim(f"      {line}"))
         print()
 
     if manual:
