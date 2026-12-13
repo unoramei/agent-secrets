@@ -10,7 +10,7 @@ from typing import List
 # Single source of truth for "is this an AI agent file?".
 # The exact same string is used in .pre-commit-hooks.yaml (a test keeps them in sync).
 AGENT_FILE_PATTERN = (
-    r"(^|/)\.(claude|cursor|codex|gemini|windsurf|continue|roo|kiro|opencode|amazonq|clinerules)/"
+    r"(^|/)\.(claude|cursor|codex|gemini|windsurf|continue|roo|kiro|opencode|amazonq|clinerules|jamoa)/"
     r"|(^|/)(AGENTS\.md|CLAUDE(\.local)?\.md|GEMINI\.md|\.mcp\.json|mcp\.json|claude_desktop_config\.json"
     r"|opencode\.jsonc?|\.cursorrules|\.windsurfrules|\.clinerules|\.aider\.conf\.ya?ml)$"
     r"|(^|/)\.vscode/mcp\.json$|(^|/)\.zed/settings\.json$|(^|/)\.github/copilot-instructions\.md$"

@@ -109,6 +109,7 @@ To get alerts in the repository's **Security > Code scanning** tab, upload the S
 | VS Code / Copilot | `.vscode/mcp.json`, `.github/copilot-instructions.md` |
 | Windsurf, Cline, Roo, Continue, Kiro, OpenCode, Amazon Q, Zed, Aider | their config dirs / files |
 | Claude Desktop | `claude_desktop_config.json` |
+| [jamoa](https://github.com/unoramei/jamoa) | `.jamoa/**` (project brief, team map, handoffs, journal) |
 
 ### Your own machine: `--global`
 
