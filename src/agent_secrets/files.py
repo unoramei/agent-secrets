@@ -48,6 +48,30 @@ def discover(root: Path) -> List[Path]:
     return found
 
 
+def global_files(home: Path, include_transcripts: bool = False) -> List[Path]:
+    """User-level agent config that exists under ``home``.
+
+    Claude Desktop's folder differs per OS. All three are tried instead of asking which OS
+    this is: only one exists, and a home directory synced between machines still works.
+    """
+    config_dirs = [
+        home / "Library" / "Application Support",  # macOS
+        home / "AppData" / "Roaming",              # Windows
+        home / ".config",                          # Linux
+    ]
+    config_dirs += [Path(os.environ[v]) for v in ("APPDATA", "XDG_CONFIG_HOME") if os.environ.get(v)]
+    candidates = [
+        home / ".claude" / "settings.json",
+        home / ".claude.json",  # Claude Code: MCP servers, per-project state
+        home / ".cursor" / "mcp.json",
+        home / ".codex" / "config.toml",
+        *(d / "Claude" / "claude_desktop_config.json" for d in config_dirs),
+    ]
+    if include_transcripts:
+        candidates.append(home / ".claude" / "projects")  # session transcripts: large, off by default
+    return [p for p in candidates if p.exists()]
+
+
 def read_text(path: Path) -> str:
     """Read a text file; return '' for binary, oversized or unreadable files."""
     try:

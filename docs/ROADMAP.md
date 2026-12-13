@@ -23,7 +23,7 @@ Write fingerprints of all current findings into `.agent-secrets-ignore` with a c
 (`<fingerprint>  # <path> <rule>`), so teams can adopt the tool on a dirty repo.
 - **Done when:** `baseline` then `scan` exits 0; a new secret added afterwards is still reported.
 
-### T4. Scan the home directory configs
+### T4. Scan the home directory configs (done)
 `agent-secrets scan --global` scans user-level files: `~/.claude/settings.json`,
 `~/.claude.json` (MCP servers), `~/.cursor/mcp.json`, `~/.codex/config.toml`,
 Claude Desktop's `claude_desktop_config.json` (macOS + Windows + Linux paths).

@@ -52,6 +52,7 @@ agent-secrets list            # which files would be scanned
 agent-secrets fix             # show safe automatic fixes (dry run)
 agent-secrets fix --apply     # apply them
 agent-secrets baseline        # stop reporting today's findings, keep catching new ones
+agent-secrets --global        # scan your home directory config (~/.claude.json, ...) instead
 agent-secrets --format json   # machine-readable output (contains fingerprints, never secrets)
 agent-secrets --format github # GitHub Actions ::error annotations
 agent-secrets --format sarif  # SARIF 2.1.0, for GitHub code scanning
@@ -108,6 +109,19 @@ To get alerts in the repository's **Security > Code scanning** tab, upload the S
 | VS Code / Copilot | `.vscode/mcp.json`, `.github/copilot-instructions.md` |
 | Windsurf, Cline, Roo, Continue, Kiro, OpenCode, Amazon Q, Zed, Aider | their config dirs / files |
 | Claude Desktop | `claude_desktop_config.json` |
+
+### Your own machine: `--global`
+
+Not everything leaks through a repo. `agent-secrets --global` scans the user-level config in your home
+directory instead of a project:
+
+- `~/.claude/settings.json` and `~/.claude.json` (Claude Code: permissions, MCP servers)
+- `~/.cursor/mcp.json`, `~/.codex/config.toml`
+- Claude Desktop's `claude_desktop_config.json` (macOS, Windows and Linux locations)
+
+Session transcripts in `~/.claude/projects/` are skipped. Add `--include-transcripts` to scan them too;
+that folder is often hundreds of megabytes, so it can take minutes. False positives go in
+`~/.agent-secrets-ignore`.
 
 ## What it detects
 

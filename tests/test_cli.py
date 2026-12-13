@@ -201,6 +201,102 @@ def test_fix_reports_unfixable_settings_as_manual(tmp_path, capsys):
     assert tok not in out
 
 
+DESKTOP_CONFIG_DIRS = {  # Claude Desktop keeps its config in a different place on each OS
+    "macos": "Library/Application Support/Claude",
+    "windows": "AppData/Roaming/Claude",
+    "linux": ".config/Claude",
+}
+
+
+def write_desktop_config(directory, secret):
+    directory.mkdir(parents=True)
+    (directory / "claude_desktop_config.json").write_text(
+        json.dumps({"mcpServers": {"pay": {"command": "npx", "env": {"STRIPE_KEY": secret}}}}))
+
+
+@pytest.fixture
+def fake_home(tmp_path, monkeypatch):
+    """A fake home directory with user-level agent config, and an unrelated current directory."""
+    home, work = tmp_path / "home", tmp_path / "work"
+    for d in (home / ".claude" / "projects" / "p1", home / ".cursor", home / ".codex", work):
+        d.mkdir(parents=True)
+    secrets = {"settings": fakes.anthropic(), "claude_json": fakes.github(), "cursor": fakes.google(),
+               "codex": fakes.openai(), "desktop": fakes.stripe(), "transcript": fakes.aws(),
+               "cwd": fakes.telegram()}
+    (home / ".claude" / "settings.json").write_text(json.dumps(
+        {"permissions": {"allow": [f"Bash(export ANTHROPIC_API_KEY={secrets['settings']} && claude)"]}}))
+    (home / ".claude.json").write_text(json.dumps(
+        {"projects": {"/code/app": {"mcpServers": {"gh": {"env": {"GITHUB_TOKEN": secrets["claude_json"]}}}}}}))
+    (home / ".cursor" / "mcp.json").write_text(json.dumps(
+        {"mcpServers": {"maps": {"env": {"GOOGLE_MAPS_KEY": secrets["cursor"]}}}}))
+    (home / ".codex" / "config.toml").write_text(
+        f'[mcp_servers.search]\ncommand = "npx"\nenv = {{ "SEARCH_API_KEY" = "{secrets["codex"]}" }}\n')
+    (home / ".claude" / "projects" / "p1" / "session.jsonl").write_text(
+        json.dumps({"type": "user", "message": f"use key {secrets['transcript']}"}) + "\n")
+    (work / "AGENTS.md").write_text(f"bot token {secrets['cwd']}\n")  # --global must not scan the cwd
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))  # what Path.home() reads on Windows
+    monkeypatch.delenv("APPDATA", raising=False)
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.chdir(work)
+    return home, secrets
+
+
+def global_findings(capsys, *extra):
+    code = main(["scan", "--global", "--format", "json", "--no-git", *extra])
+    raw = capsys.readouterr().out
+    return code, raw, {(f["path"], f["rule"]) for f in json.loads(raw)["findings"]}
+
+
+HOME_FINDINGS = {
+    ("~/.claude/settings.json", "anthropic-api-key"),
+    ("~/.claude.json", "github-token"),
+    ("~/.cursor/mcp.json", "google-api-key"),
+    ("~/.codex/config.toml", "openai-api-key"),
+}
+
+
+@pytest.mark.parametrize("layout", sorted(DESKTOP_CONFIG_DIRS))
+def test_global_scan(fake_home, capsys, layout):
+    home, secrets = fake_home
+    write_desktop_config(home / DESKTOP_CONFIG_DIRS[layout], secrets["desktop"])
+    code, raw, found = global_findings(capsys)
+    assert code == 1
+    assert found == HOME_FINDINGS | {
+        (f"~/{DESKTOP_CONFIG_DIRS[layout]}/claude_desktop_config.json", "stripe-live-key")}
+    for value in secrets.values():
+        assert value not in raw
+
+
+def test_global_scans_transcripts_only_on_request(fake_home, capsys):
+    transcript = ("~/.claude/projects/p1/session.jsonl", "aws-access-key-id")
+    assert global_findings(capsys)[2] == HOME_FINDINGS
+    assert global_findings(capsys, "--include-transcripts")[2] == HOME_FINDINGS | {transcript}
+
+
+def test_global_honours_appdata(fake_home, tmp_path, monkeypatch, capsys):
+    """Windows lets APPDATA live outside the home directory."""
+    _, secrets = fake_home
+    write_desktop_config(tmp_path / "roaming" / "Claude", secrets["desktop"])
+    monkeypatch.setenv("APPDATA", str(tmp_path / "roaming"))
+    assert "stripe-live-key" in {rule for _, rule in global_findings(capsys)[2]}
+
+
+def test_global_uses_ignore_file_in_home(fake_home, capsys):
+    home, secrets = fake_home
+    (home / IGNORE_FILE).write_text(f"{fingerprint(secrets['claude_json'])}  # my own token\n")
+    assert global_findings(capsys)[2] == HOME_FINDINGS - {("~/.claude.json", "github-token")}
+
+
+def test_global_takes_no_paths(fake_home, capsys):
+    assert main(["scan", "--global", "."]) == 2
+
+
+def test_include_transcripts_needs_global(fake_home, capsys):
+    assert main(["scan", "--include-transcripts"]) == 2
+    assert "--global" in capsys.readouterr().err
+
+
 def test_no_color_when_not_tty(leaky_repo, capsys):
     repo, _ = leaky_repo
     main([str(repo), "--no-git"])

@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import List, Optional, Sequence
 
 from . import __version__
+from .files import global_files
 from .fixer import manual_steps, plan
 from .report import Style, print_github, print_json, print_sarif, print_text
 from .scanner import IGNORE_FILE, add_to_ignore_file, collect_files, scan
@@ -28,7 +29,12 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command")
 
     p_scan = sub.add_parser("scan", help="scan for secrets (default command)")
-    p_scan.add_argument("paths", nargs="*", default=["."], help="directories or files (default: .)")
+    p_scan.add_argument("paths", nargs="*", help="directories or files (default: .)")
+    p_scan.add_argument("--global", dest="global_scan", action="store_true",
+                        help="scan your user-level config instead (~/.claude.json, ~/.claude/settings.json, "
+                             "~/.cursor/mcp.json, ~/.codex/config.toml, Claude Desktop)")
+    p_scan.add_argument("--include-transcripts", action="store_true",
+                        help="with --global: also scan session transcripts in ~/.claude/projects/")
     p_scan.add_argument("--format", choices=("text", "json", "github", "sarif"), default="text",
                         help="github = GitHub Actions ::error annotations, sarif = GitHub code scanning")
     p_scan.add_argument("--no-filter", action="store_true",
@@ -56,12 +62,24 @@ def _normalize_argv(argv: Sequence[str]) -> List[str]:
 
 
 def cmd_scan(args: argparse.Namespace) -> int:
-    targets = [Path(p) for p in args.paths]
-    for t in targets:
-        if not t.exists():
-            print(f"agent-secrets: no such file or directory: {t}", file=sys.stderr)
+    if args.global_scan:
+        if args.paths:
+            print("agent-secrets: --global scans your home directory config, it takes no paths", file=sys.stderr)
             return 2
-    result = scan(targets, filter_files=not args.no_filter, check_git=not args.no_git)
+        home = Path.home()
+        # a fixed list of known files, so no agent-file filter; ignores come from ~/, not the cwd
+        result = scan(global_files(home, args.include_transcripts), filter_files=False,
+                      check_git=not args.no_git, ignore_root=home)
+    else:
+        if args.include_transcripts:
+            print("agent-secrets: --include-transcripts only works with --global", file=sys.stderr)
+            return 2
+        targets = [Path(p) for p in args.paths or ["."]]
+        for t in targets:
+            if not t.exists():
+                print(f"agent-secrets: no such file or directory: {t}", file=sys.stderr)
+                return 2
+        result = scan(targets, filter_files=not args.no_filter, check_git=not args.no_git)
     if args.format == "json":
         print_json(result)
     elif args.format == "github":

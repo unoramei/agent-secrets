@@ -289,9 +289,15 @@ class ScanResult:
 
 def _display(path: Path) -> str:
     try:
-        return Path(os.path.relpath(path)).as_posix()
+        shown = Path(os.path.relpath(path)).as_posix()
+        if not shown.startswith(".."):
+            return shown  # under the current directory
     except ValueError:  # different drive on Windows
-        return path.as_posix()
+        shown = path.as_posix()
+    try:  # elsewhere in the home directory: ~/.claude.json, not ../../../.claude.json
+        return "~/" + path.resolve().relative_to(Path.home().resolve()).as_posix()
+    except (ValueError, RuntimeError):  # not under home / home unknown
+        return shown
 
 
 def collect_files(targets: Sequence[Path], filter_files: bool = True) -> List[Tuple[Path, str]]:
