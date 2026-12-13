@@ -14,7 +14,7 @@ from . import __version__
 from .files import global_files
 from .fixer import manual_steps, plan
 from .report import Style, print_github, print_json, print_sarif, print_text
-from .scanner import IGNORE_FILE, add_to_ignore_file, collect_files, scan
+from .scanner import IGNORE_FILE, add_to_ignore_file, collect_files, git_root, scan, scan_history
 
 COMMANDS = ("scan", "fix", "list", "baseline")
 
@@ -35,6 +35,9 @@ def build_parser() -> argparse.ArgumentParser:
                              "~/.cursor/mcp.json, ~/.codex/config.toml, Claude Desktop)")
     p_scan.add_argument("--include-transcripts", action="store_true",
                         help="with --global: also scan session transcripts in ~/.claude/projects/")
+    p_scan.add_argument("--history", action="store_true",
+                        help="scan every past version of agent files in the git repo, "
+                             "and say which commit added each secret")
     p_scan.add_argument("--format", choices=("text", "json", "github", "sarif"), default="text",
                         help="github = GitHub Actions ::error annotations, sarif = GitHub code scanning")
     p_scan.add_argument("--no-filter", action="store_true",
@@ -62,7 +65,17 @@ def _normalize_argv(argv: Sequence[str]) -> List[str]:
 
 
 def cmd_scan(args: argparse.Namespace) -> int:
-    if args.global_scan:
+    if args.history:
+        if args.global_scan or len(args.paths) > 1:
+            print("agent-secrets: --history takes one repository, not --global or several paths", file=sys.stderr)
+            return 2
+        repo = git_root(Path(args.paths[0] if args.paths else "."))
+        if repo is None:
+            print(f"agent-secrets: not a git repository: {args.paths[0] if args.paths else '.'} "
+                  "(--history reads git history)", file=sys.stderr)
+            return 2
+        result = scan_history(repo)
+    elif args.global_scan:
         if args.paths:
             print("agent-secrets: --global scans your home directory config, it takes no paths", file=sys.stderr)
             return 2

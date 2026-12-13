@@ -12,12 +12,11 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
-from .scanner import Finding
+from .scanner import Finding, git_root
 
 GITIGNORE_HEADER = "# agent-secrets: local AI agent files (may contain secrets)"
 GITIGNORE_LINES = (
@@ -41,17 +40,8 @@ class Fix:
     details: List[str] = field(default_factory=list)     # printed under the description, never a secret
 
 
-def _git_root(path: Path) -> Optional[Path]:
-    try:
-        proc = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=str(path),
-                              capture_output=True, text=True, timeout=10)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return Path(proc.stdout.strip()) if proc.returncode == 0 else None
-
-
 def gitignore_fix(root: Path) -> Optional[Fix]:
-    repo = _git_root(root)
+    repo = git_root(root)
     if repo is None:
         return None
     gitignore = repo / ".gitignore"

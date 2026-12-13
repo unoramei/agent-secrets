@@ -80,6 +80,11 @@ def read_text(path: Path) -> str:
         data = path.read_bytes()
     except OSError:
         return ""
-    if b"\x00" in data[:8192]:
+    return decode_text(data)
+
+
+def decode_text(data: bytes) -> str:
+    """'' for binary or oversized content, else the text."""
+    if len(data) > MAX_FILE_BYTES or b"\x00" in data[:8192]:
         return ""
     return data.decode("utf-8", errors="replace")
