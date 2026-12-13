@@ -215,6 +215,61 @@ def test_fix_warns_to_rotate_tracked(leaky_repo, capsys):
     assert "ROTATE FIRST" in capsys.readouterr().out
 
 
+def test_fix_mcp_env_literals_dry_run_then_apply(leaky_repo, capsys):
+    repo, secrets = leaky_repo
+    mcp = repo / ".mcp.json"
+    before = mcp.read_text()
+
+    assert main(["fix", str(repo)]) == 0
+    out = capsys.readouterr().out
+    assert ".mcp.json: replace 2 hard-coded secret(s) with ${VAR} references" in out
+    assert '-> "${GITHUB_PERSONAL_ACCESS_TOKEN}"' in out and '-> "${INTERNAL_X_API_KEY}"' in out
+    assert "export GITHUB_PERSONAL_ACCESS_TOKEN=..." in out and "export INTERNAL_X_API_KEY=..." in out
+    assert mcp.read_text() == before  # dry run changes nothing
+    for value in secrets.values():
+        assert value not in out
+
+    assert main(["fix", str(repo), "--apply"]) == 0
+    capsys.readouterr()
+    servers = json.loads(mcp.read_text())["mcpServers"]
+    assert list(servers) == ["github", "internal", "clean"]  # key order kept
+    assert list(servers["github"]) == ["command", "args", "env"]
+    assert servers["github"]["env"] == {"GITHUB_PERSONAL_ACCESS_TOKEN": "${GITHUB_PERSONAL_ACCESS_TOKEN}"}
+    assert servers["internal"]["headers"] == {"X-Api-Key": "${INTERNAL_X_API_KEY}"}
+    assert servers["clean"]["env"] == {"API_TOKEN": "${API_TOKEN}"}
+    assert main(["scan", str(mcp), "--no-git", "-q"]) == 0
+
+
+def test_fix_mcp_keeps_the_rest_of_a_value_and_avoids_clashing_names(tmp_path, capsys):
+    a, b, tok = fakes.generic(30), fakes.github(), fakes.generic(26)
+    (tmp_path / ".mcp.json").write_text(json.dumps({"mcpServers": {
+        "one": {"command": "x", "env": {"API_KEY": a}},
+        "two": {"command": "y", "env": {"API_KEY": b}},
+        "web": {"type": "http", "url": "https://w.test", "headers": {"Authorization": f"Bearer {tok}"}},
+    }}, indent=4))
+    assert main(["fix", str(tmp_path), "--apply"]) == 0
+    assert a not in capsys.readouterr().out
+    text = (tmp_path / ".mcp.json").read_text()
+    assert '\n    "mcpServers"' in text  # the file's own indent is kept
+    servers = json.loads(text)["mcpServers"]
+    assert servers["one"]["env"] == {"API_KEY": "${API_KEY}"}
+    assert servers["two"]["env"] == {"API_KEY": "${TWO_API_KEY}"}
+    assert servers["web"]["headers"] == {"Authorization": "Bearer ${WEB_AUTHORIZATION}"}
+
+
+def test_fix_mcp_only_for_files_that_expand_env_vars(tmp_path, capsys):
+    """Cursor's syntax is not verified, and rewriting JSONC would drop comments: both stay manual."""
+    tok = fakes.github()
+    (tmp_path / ".cursor").mkdir()
+    (tmp_path / ".cursor" / "mcp.json").write_text(json.dumps({"mcpServers": {"g": {"env": {"GH_TOKEN": tok}}}}))
+    (tmp_path / ".mcp.json").write_text('{\n  // team servers\n  "mcpServers": {"g": {"env": {"GH_TOKEN": "%s"}}}\n}\n' % tok)
+    before = (tmp_path / ".mcp.json").read_text()
+    assert main(["fix", str(tmp_path), "--apply"]) == 0
+    out = capsys.readouterr().out
+    assert "${VAR}" not in out and "Manual steps" in out
+    assert (tmp_path / ".mcp.json").read_text() == before
+
+
 def test_fix_reports_unfixable_settings_as_manual(tmp_path, capsys):
     """Settings with comments can't be rewritten safely: the finding must still be listed."""
     tok = fakes.github()
