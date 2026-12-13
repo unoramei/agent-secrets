@@ -107,6 +107,7 @@ def test_clean_repo(tmp_path):
     (".mcp.json", True), (".cursor/mcp.json", True), (".vscode/mcp.json", True),
     ("AGENTS.md", True), ("pkg/CLAUDE.md", True), ("CLAUDE.local.md", True),
     (".codex/config.toml", True), (".github/copilot-instructions.md", True),
+    (".jamoa/project.md", True), (".jamoa/runs/r1/plan.md", True), ("jamoa/README.md", False),
     (".vscode/settings.json", False), ("README.md", False), ("src/claude.py", False),
     ("docs/AGENTS.md.bak", False),
     # a Claude Code worktree is a full checkout: only its own agent files count

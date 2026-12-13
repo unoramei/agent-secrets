@@ -11,11 +11,12 @@ from pathlib import Path
 from typing import List, Optional, Sequence
 
 from . import __version__
+from .files import global_files
 from .fixer import manual_steps, plan
-from .report import Style, print_github, print_json, print_text
-from .scanner import collect_files, scan
+from .report import Style, print_github, print_json, print_sarif, print_text
+from .scanner import IGNORE_FILE, add_to_ignore_file, collect_files, scan
 
-COMMANDS = ("scan", "fix", "list")
+COMMANDS = ("scan", "fix", "list", "baseline")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -28,9 +29,14 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command")
 
     p_scan = sub.add_parser("scan", help="scan for secrets (default command)")
-    p_scan.add_argument("paths", nargs="*", default=["."], help="directories or files (default: .)")
-    p_scan.add_argument("--format", choices=("text", "json", "github"), default="text",
-                        help="github = GitHub Actions ::error annotations")
+    p_scan.add_argument("paths", nargs="*", help="directories or files (default: .)")
+    p_scan.add_argument("--global", dest="global_scan", action="store_true",
+                        help="scan your user-level config instead (~/.claude.json, ~/.claude/settings.json, "
+                             "~/.cursor/mcp.json, ~/.codex/config.toml, Claude Desktop)")
+    p_scan.add_argument("--include-transcripts", action="store_true",
+                        help="with --global: also scan session transcripts in ~/.claude/projects/")
+    p_scan.add_argument("--format", choices=("text", "json", "github", "sarif"), default="text",
+                        help="github = GitHub Actions ::error annotations, sarif = GitHub code scanning")
     p_scan.add_argument("--no-filter", action="store_true",
                         help="scan given files even if they don't look like agent files")
     p_scan.add_argument("--no-git", action="store_true", help="don't check whether files are tracked by git")
@@ -42,6 +48,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_list = sub.add_parser("list", help="list the agent files that would be scanned")
     p_list.add_argument("path", nargs="?", default=".")
+
+    p_base = sub.add_parser("baseline", help=f"stop reporting today's findings (writes {IGNORE_FILE})")
+    p_base.add_argument("path", nargs="?", default=".")
     return parser
 
 
@@ -53,16 +62,30 @@ def _normalize_argv(argv: Sequence[str]) -> List[str]:
 
 
 def cmd_scan(args: argparse.Namespace) -> int:
-    targets = [Path(p) for p in args.paths]
-    for t in targets:
-        if not t.exists():
-            print(f"agent-secrets: no such file or directory: {t}", file=sys.stderr)
+    if args.global_scan:
+        if args.paths:
+            print("agent-secrets: --global scans your home directory config, it takes no paths", file=sys.stderr)
             return 2
-    result = scan(targets, filter_files=not args.no_filter, check_git=not args.no_git)
+        home = Path.home()
+        # a fixed list of known files, so no agent-file filter; ignores come from ~/, not the cwd
+        result = scan(global_files(home, args.include_transcripts), filter_files=False,
+                      check_git=not args.no_git, ignore_root=home)
+    else:
+        if args.include_transcripts:
+            print("agent-secrets: --include-transcripts only works with --global", file=sys.stderr)
+            return 2
+        targets = [Path(p) for p in args.paths or ["."]]
+        for t in targets:
+            if not t.exists():
+                print(f"agent-secrets: no such file or directory: {t}", file=sys.stderr)
+                return 2
+        result = scan(targets, filter_files=not args.no_filter, check_git=not args.no_git)
     if args.format == "json":
         print_json(result)
     elif args.format == "github":
         print_github(result)
+    elif args.format == "sarif":
+        print_sarif(result)
     else:
         print_text(result, quiet=args.quiet)
     return 1 if result.findings else 0
@@ -113,6 +136,21 @@ def cmd_list(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_baseline(args: argparse.Namespace) -> int:
+    root = Path(args.path)
+    if not root.is_dir():
+        print(f"agent-secrets: not a directory: {root}", file=sys.stderr)
+        return 2
+    s = Style(sys.stdout)
+    added = add_to_ignore_file(root, scan([root], check_git=False).findings)
+    if not added:
+        print(s.green("ok Nothing to baseline."))
+        return 0
+    print(f"Added {added} fingerprint(s) to {(root / IGNORE_FILE).as_posix()}. `scan` no longer reports them.")
+    print(s.yellow("These secrets are still in your files: rotate them and take them out."))
+    return 0
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(_normalize_argv(sys.argv[1:] if argv is None else argv))
@@ -120,6 +158,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return cmd_fix(args)
     if args.command == "list":
         return cmd_list(args)
+    if args.command == "baseline":
+        return cmd_baseline(args)
     return cmd_scan(args)
 
 

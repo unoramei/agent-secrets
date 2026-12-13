@@ -10,7 +10,7 @@ from typing import List
 # Single source of truth for "is this an AI agent file?".
 # The exact same string is used in .pre-commit-hooks.yaml (a test keeps them in sync).
 AGENT_FILE_PATTERN = (
-    r"(^|/)\.(claude|cursor|codex|gemini|windsurf|continue|roo|kiro|opencode|amazonq|clinerules)/"
+    r"(^|/)\.(claude|cursor|codex|gemini|windsurf|continue|roo|kiro|opencode|amazonq|clinerules|jamoa)/"
     r"|(^|/)(AGENTS\.md|CLAUDE(\.local)?\.md|GEMINI\.md|\.mcp\.json|mcp\.json|claude_desktop_config\.json"
     r"|opencode\.jsonc?|\.cursorrules|\.windsurfrules|\.clinerules|\.aider\.conf\.ya?ml)$"
     r"|(^|/)\.vscode/mcp\.json$|(^|/)\.zed/settings\.json$|(^|/)\.github/copilot-instructions\.md$"
@@ -46,6 +46,30 @@ def discover(root: Path) -> List[Path]:
             if is_agent_file(path.as_posix()):
                 found.append(path)
     return found
+
+
+def global_files(home: Path, include_transcripts: bool = False) -> List[Path]:
+    """User-level agent config that exists under ``home``.
+
+    Claude Desktop's folder differs per OS. All three are tried instead of asking which OS
+    this is: only one exists, and a home directory synced between machines still works.
+    """
+    config_dirs = [
+        home / "Library" / "Application Support",  # macOS
+        home / "AppData" / "Roaming",              # Windows
+        home / ".config",                          # Linux
+    ]
+    config_dirs += [Path(os.environ[v]) for v in ("APPDATA", "XDG_CONFIG_HOME") if os.environ.get(v)]
+    candidates = [
+        home / ".claude" / "settings.json",
+        home / ".claude.json",  # Claude Code: MCP servers, per-project state
+        home / ".cursor" / "mcp.json",
+        home / ".codex" / "config.toml",
+        *(d / "Claude" / "claude_desktop_config.json" for d in config_dirs),
+    ]
+    if include_transcripts:
+        candidates.append(home / ".claude" / "projects")  # session transcripts: large, off by default
+    return [p for p in candidates if p.exists()]
 
 
 def read_text(path: Path) -> str:

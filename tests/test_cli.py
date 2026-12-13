@@ -1,11 +1,18 @@
 import json
 import os
+import re
+from pathlib import Path
 
+import jsonschema
 import pytest
 from conftest import HAS_GIT, git
 
 import fakes
 from agent_secrets.cli import main
+from agent_secrets.rules import KEY_VALUE_RULE, RULES
+from agent_secrets.scanner import IGNORE_FILE, fingerprint
+
+SARIF_SCHEMA = json.loads((Path(__file__).parent / "sarif-schema-2.1.0.json").read_text(encoding="utf-8"))
 
 
 @pytest.fixture
@@ -63,6 +70,39 @@ def test_github_annotations_escape_file_content(tmp_path, capsys, in_dir):
     assert len(lines) == 1 and lines[0].startswith("::error file=.mcp.json,") and "%0A" in lines[0]
 
 
+def test_sarif_output(leaky_repo, capsys, in_dir):
+    repo, secrets = leaky_repo
+    in_dir(repo)
+    assert main(["scan", "--format", "sarif", "--no-git"]) == 1
+    raw = capsys.readouterr().out
+    sarif = json.loads(raw)
+    jsonschema.validate(sarif, SARIF_SCHEMA)
+    assert sarif["version"] == "2.1.0"
+    run = sarif["runs"][0]
+    rules = run["tool"]["driver"]["rules"]
+    assert [r["id"] for r in rules] == [r.id for r in RULES] + [KEY_VALUE_RULE.id]
+    assert all(r["shortDescription"]["text"] for r in rules)
+    assert len(run["results"]) == 5
+    for res in run["results"]:
+        assert rules[res["ruleIndex"]]["id"] == res["ruleId"]
+    locations = {(res["locations"][0]["physicalLocation"]["artifactLocation"]["uri"],
+                  res["locations"][0]["physicalLocation"]["region"]["startLine"]) for res in run["results"]}
+    assert ("AGENTS.md", 5) in locations and (".claude/settings.local.json", 5) in locations
+    for value in secrets.values():
+        assert value not in raw  # never a full secret
+    raw.encode("ascii")  # safe to redirect into a file on any console encoding
+
+
+def test_sarif_clean_run_is_valid(tmp_path, capsys):
+    """Code scanning needs a valid file with empty results to close old alerts."""
+    (tmp_path / "AGENTS.md").write_text("# nothing secret here\n")
+    assert main(["scan", str(tmp_path), "--format", "sarif"]) == 0
+    sarif = json.loads(capsys.readouterr().out)
+    jsonschema.validate(sarif, SARIF_SCHEMA)
+    assert sarif["runs"][0]["results"] == []
+    assert len(sarif["runs"][0]["tool"]["driver"]["rules"]) == len(RULES) + 1
+
+
 def test_clean_exit_zero(tmp_path, capsys):
     (tmp_path / "AGENTS.md").write_text("# nothing secret here\n")
     assert main(["scan", str(tmp_path)]) == 0
@@ -78,6 +118,33 @@ def test_explicit_files_are_filtered(leaky_repo, capsys):
     repo, _ = leaky_repo
     assert main(["scan", str(repo / "src" / "app.py")]) == 0
     assert main(["scan", "--no-filter", "--no-git", str(repo / "src" / "app.py")]) == 1
+
+
+def test_baseline_hides_current_findings_only(leaky_repo, capsys, in_dir):
+    repo, secrets = leaky_repo
+    in_dir(repo)
+    ignore = repo / IGNORE_FILE
+    ignore.write_text("0123456789abcdef  # kept by hand")  # existing entry, no trailing newline
+
+    assert main(["baseline"]) == 0
+    out = capsys.readouterr().out
+    lines = ignore.read_text().splitlines()
+    assert lines[0] == "0123456789abcdef  # kept by hand"
+    assert len(lines) == 6 and all(re.fullmatch(r"[0-9a-f]{16}  # \S+ \S+", line) for line in lines[1:])
+    assert f"{fingerprint(secrets['db_pw'])}  # AGENTS.md url-credentials" in lines
+    assert "5 fingerprint(s)" in out and "rotate" in out
+    for value in secrets.values():
+        assert value not in out and value not in ignore.read_text()
+
+    assert main(["scan", "--no-git"]) == 0
+    assert main(["baseline"]) == 0  # nothing new: file untouched
+    assert ignore.read_text().splitlines() == lines
+    capsys.readouterr()
+
+    (repo / "CLAUDE.md").write_text(f"deploy key: {fakes.stripe()}\n")  # leaked after the baseline
+    assert main(["scan", "--no-git"]) == 1
+    out = capsys.readouterr().out
+    assert "stripe-live-key" in out and "1 secret(s) in 1 file(s)" in out
 
 
 def test_list(leaky_repo, capsys, in_dir):
@@ -132,6 +199,102 @@ def test_fix_reports_unfixable_settings_as_manual(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "Manual steps" in out and "settings.json" in out and "github-token" in out
     assert tok not in out
+
+
+DESKTOP_CONFIG_DIRS = {  # Claude Desktop keeps its config in a different place on each OS
+    "macos": "Library/Application Support/Claude",
+    "windows": "AppData/Roaming/Claude",
+    "linux": ".config/Claude",
+}
+
+
+def write_desktop_config(directory, secret):
+    directory.mkdir(parents=True)
+    (directory / "claude_desktop_config.json").write_text(
+        json.dumps({"mcpServers": {"pay": {"command": "npx", "env": {"STRIPE_KEY": secret}}}}))
+
+
+@pytest.fixture
+def fake_home(tmp_path, monkeypatch):
+    """A fake home directory with user-level agent config, and an unrelated current directory."""
+    home, work = tmp_path / "home", tmp_path / "work"
+    for d in (home / ".claude" / "projects" / "p1", home / ".cursor", home / ".codex", work):
+        d.mkdir(parents=True)
+    secrets = {"settings": fakes.anthropic(), "claude_json": fakes.github(), "cursor": fakes.google(),
+               "codex": fakes.openai(), "desktop": fakes.stripe(), "transcript": fakes.aws(),
+               "cwd": fakes.telegram()}
+    (home / ".claude" / "settings.json").write_text(json.dumps(
+        {"permissions": {"allow": [f"Bash(export ANTHROPIC_API_KEY={secrets['settings']} && claude)"]}}))
+    (home / ".claude.json").write_text(json.dumps(
+        {"projects": {"/code/app": {"mcpServers": {"gh": {"env": {"GITHUB_TOKEN": secrets["claude_json"]}}}}}}))
+    (home / ".cursor" / "mcp.json").write_text(json.dumps(
+        {"mcpServers": {"maps": {"env": {"GOOGLE_MAPS_KEY": secrets["cursor"]}}}}))
+    (home / ".codex" / "config.toml").write_text(
+        f'[mcp_servers.search]\ncommand = "npx"\nenv = {{ "SEARCH_API_KEY" = "{secrets["codex"]}" }}\n')
+    (home / ".claude" / "projects" / "p1" / "session.jsonl").write_text(
+        json.dumps({"type": "user", "message": f"use key {secrets['transcript']}"}) + "\n")
+    (work / "AGENTS.md").write_text(f"bot token {secrets['cwd']}\n")  # --global must not scan the cwd
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))  # what Path.home() reads on Windows
+    monkeypatch.delenv("APPDATA", raising=False)
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.chdir(work)
+    return home, secrets
+
+
+def global_findings(capsys, *extra):
+    code = main(["scan", "--global", "--format", "json", "--no-git", *extra])
+    raw = capsys.readouterr().out
+    return code, raw, {(f["path"], f["rule"]) for f in json.loads(raw)["findings"]}
+
+
+HOME_FINDINGS = {
+    ("~/.claude/settings.json", "anthropic-api-key"),
+    ("~/.claude.json", "github-token"),
+    ("~/.cursor/mcp.json", "google-api-key"),
+    ("~/.codex/config.toml", "openai-api-key"),
+}
+
+
+@pytest.mark.parametrize("layout", sorted(DESKTOP_CONFIG_DIRS))
+def test_global_scan(fake_home, capsys, layout):
+    home, secrets = fake_home
+    write_desktop_config(home / DESKTOP_CONFIG_DIRS[layout], secrets["desktop"])
+    code, raw, found = global_findings(capsys)
+    assert code == 1
+    assert found == HOME_FINDINGS | {
+        (f"~/{DESKTOP_CONFIG_DIRS[layout]}/claude_desktop_config.json", "stripe-live-key")}
+    for value in secrets.values():
+        assert value not in raw
+
+
+def test_global_scans_transcripts_only_on_request(fake_home, capsys):
+    transcript = ("~/.claude/projects/p1/session.jsonl", "aws-access-key-id")
+    assert global_findings(capsys)[2] == HOME_FINDINGS
+    assert global_findings(capsys, "--include-transcripts")[2] == HOME_FINDINGS | {transcript}
+
+
+def test_global_honours_appdata(fake_home, tmp_path, monkeypatch, capsys):
+    """Windows lets APPDATA live outside the home directory."""
+    _, secrets = fake_home
+    write_desktop_config(tmp_path / "roaming" / "Claude", secrets["desktop"])
+    monkeypatch.setenv("APPDATA", str(tmp_path / "roaming"))
+    assert "stripe-live-key" in {rule for _, rule in global_findings(capsys)[2]}
+
+
+def test_global_uses_ignore_file_in_home(fake_home, capsys):
+    home, secrets = fake_home
+    (home / IGNORE_FILE).write_text(f"{fingerprint(secrets['claude_json'])}  # my own token\n")
+    assert global_findings(capsys)[2] == HOME_FINDINGS - {("~/.claude.json", "github-token")}
+
+
+def test_global_takes_no_paths(fake_home, capsys):
+    assert main(["scan", "--global", "."]) == 2
+
+
+def test_include_transcripts_needs_global(fake_home, capsys):
+    assert main(["scan", "--include-transcripts"]) == 2
+    assert "--global" in capsys.readouterr().err
 
 
 def test_no_color_when_not_tty(leaky_repo, capsys):

@@ -51,8 +51,11 @@ agent-secrets scan ~/code     # scan another directory
 agent-secrets list            # which files would be scanned
 agent-secrets fix             # show safe automatic fixes (dry run)
 agent-secrets fix --apply     # apply them
+agent-secrets baseline        # stop reporting today's findings, keep catching new ones
+agent-secrets --global        # scan your home directory config (~/.claude.json, ...) instead
 agent-secrets --format json   # machine-readable output (contains fingerprints, never secrets)
 agent-secrets --format github # GitHub Actions ::error annotations
+agent-secrets --format sarif  # SARIF 2.1.0, for GitHub code scanning
 ```
 
 Exit codes: `0` clean, `1` secrets found, `2` usage error.
@@ -84,6 +87,17 @@ Findings show up as error annotations on the pull request diff. Without the acti
 - run: pipx run --spec git+https://github.com/unoramei/agent-secrets agent-secrets
 ```
 
+To get alerts in the repository's **Security > Code scanning** tab, upload the SARIF report
+(the job needs `permissions: security-events: write`):
+
+```yaml
+- run: pipx run --spec git+https://github.com/unoramei/agent-secrets agent-secrets --format sarif > agent-secrets.sarif
+  continue-on-error: true   # exit code 1 = secrets found; still upload the report
+- uses: github/codeql-action/upload-sarif@v3
+  with:
+    sarif_file: agent-secrets.sarif
+```
+
 ## What it scans
 
 | Agent / tool | Files |
@@ -95,6 +109,20 @@ Findings show up as error annotations on the pull request diff. Without the acti
 | VS Code / Copilot | `.vscode/mcp.json`, `.github/copilot-instructions.md` |
 | Windsurf, Cline, Roo, Continue, Kiro, OpenCode, Amazon Q, Zed, Aider | their config dirs / files |
 | Claude Desktop | `claude_desktop_config.json` |
+| [jamoa](https://github.com/unoramei/jamoa) | `.jamoa/**` (project brief, team map, handoffs, journal) |
+
+### Your own machine: `--global`
+
+Not everything leaks through a repo. `agent-secrets --global` scans the user-level config in your home
+directory instead of a project:
+
+- `~/.claude/settings.json` and `~/.claude.json` (Claude Code: permissions, MCP servers)
+- `~/.cursor/mcp.json`, `~/.codex/config.toml`
+- Claude Desktop's `claude_desktop_config.json` (macOS, Windows and Linux locations)
+
+Session transcripts in `~/.claude/projects/` are skipped. Add `--include-transcripts` to scan them too;
+that folder is often hundreds of megabytes, so it can take minutes. False positives go in
+`~/.agent-secrets-ignore`.
 
 ## What it detects
 
@@ -112,6 +140,16 @@ Placeholders like `${GITHUB_TOKEN}`, `<your-key>`, `xxxx`, `op://vault/item` are
   ```
   3f9a1c0b7d2e4f6a  # test fixture, not a real key
   ```
+
+## Adopting it on a repo that already has findings
+
+`agent-secrets baseline` appends the fingerprint of every current finding to `.agent-secrets-ignore`
+(`<fingerprint>  # <path> <rule>`). After that `scan` exits `0` and only reports secrets added later,
+so you can turn on the pre-commit hook or CI check today and clean up at your own pace.
+
+A baseline hides findings, it does not fix them: the secrets are still in your files, so rotate them.
+A fingerprint is a short hash of the secret. For a random API key that reveals nothing, but a short or
+guessable password can be confirmed from it, so rotate those before you commit the ignore file.
 
 ## Found a secret? Do this, in this order
 

@@ -253,6 +253,25 @@ def load_ignored(root: Path) -> Set[str]:
     return fps
 
 
+def add_to_ignore_file(root: Path, findings: Sequence[Finding]) -> int:
+    """Append the findings' fingerprints to ``root``'s ignore file. Returns how many were added."""
+    seen = load_ignored(root)
+    lines: List[str] = []
+    for f in findings:
+        if f.fingerprint not in seen:
+            seen.add(f.fingerprint)
+            # split/join: a file name with a newline must not become an ignore entry of its own
+            comment = " ".join(f"{f.display_path} {f.rule_id}".split())
+            lines.append(f"{f.fingerprint}  # {comment}")
+    if lines:
+        ignore = root / IGNORE_FILE
+        old = ignore.read_text(encoding="utf-8") if ignore.is_file() else ""
+        if old and not old.endswith("\n"):
+            old += "\n"
+        ignore.write_text(old + "\n".join(lines) + "\n", encoding="utf-8")
+    return len(lines)
+
+
 def ignore_dirs(start: Path) -> List[Path]:
     """``start`` and its parents up to the git repo root: each may hold an ignore file."""
     chain = [start.resolve(), *start.resolve().parents]
@@ -270,9 +289,15 @@ class ScanResult:
 
 def _display(path: Path) -> str:
     try:
-        return Path(os.path.relpath(path)).as_posix()
+        shown = Path(os.path.relpath(path)).as_posix()
+        if not shown.startswith(".."):
+            return shown  # under the current directory
     except ValueError:  # different drive on Windows
-        return path.as_posix()
+        shown = path.as_posix()
+    try:  # elsewhere in the home directory: ~/.claude.json, not ../../../.claude.json
+        return "~/" + path.resolve().relative_to(Path.home().resolve()).as_posix()
+    except (ValueError, RuntimeError):  # not under home / home unknown
+        return shown
 
 
 def collect_files(targets: Sequence[Path], filter_files: bool = True) -> List[Tuple[Path, str]]:

@@ -13,17 +13,17 @@ Add `action.yml` (composite action) so users can write `uses: <owner>/agent-secr
 - **Done when:** a workflow in `.github/workflows/self-test.yml` uses the action on a fixture
   directory built at runtime and asserts it fails.
 
-### T2. SARIF output
+### T2. SARIF output (done)
 `agent-secrets scan --format sarif` so results show up in GitHub code scanning.
 - **Done when:** output validates against SARIF 2.1.0 schema (vendor the schema under `tests/`),
   contains rule metadata for every rule in `RULES`, and still never contains a full secret.
 
-### T3. `agent-secrets baseline`
+### T3. `agent-secrets baseline` (done)
 Write fingerprints of all current findings into `.agent-secrets-ignore` with a comment per line
 (`<fingerprint>  # <path> <rule>`), so teams can adopt the tool on a dirty repo.
 - **Done when:** `baseline` then `scan` exits 0; a new secret added afterwards is still reported.
 
-### T4. Scan the home directory configs
+### T4. Scan the home directory configs (done)
 `agent-secrets scan --global` scans user-level files: `~/.claude/settings.json`,
 `~/.claude.json` (MCP servers), `~/.cursor/mcp.json`, `~/.codex/config.toml`,
 Claude Desktop's `claude_desktop_config.json` (macOS + Windows + Linux paths).
