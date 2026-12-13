@@ -64,7 +64,8 @@ def print_json(result: ScanResult, stream: Optional[TextIO] = None) -> None:
         "files_scanned": len(result.files),
         "findings": [f.to_dict() for f in result.findings],
     }
-    stream.write(json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
+    # ASCII escapes: a pipe on Windows uses the locale encoding, and readers expect UTF-8
+    stream.write(json.dumps(payload, indent=2) + "\n")
 
 
 def _message(f: Finding) -> str:

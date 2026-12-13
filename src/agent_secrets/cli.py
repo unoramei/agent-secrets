@@ -131,7 +131,11 @@ def cmd_fix(args: argparse.Namespace) -> int:
 
 
 def cmd_list(args: argparse.Namespace) -> int:
-    for p, _ in collect_files([Path(args.path)]):
+    target = Path(args.path)
+    if not target.exists():
+        print(f"agent-secrets: no such file or directory: {target}", file=sys.stderr)
+        return 2
+    for p, _ in collect_files([target]):
         print(p.as_posix())
     return 0
 
