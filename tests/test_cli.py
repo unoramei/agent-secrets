@@ -1,6 +1,8 @@
 import json
 import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import jsonschema
@@ -46,6 +48,17 @@ def test_json_output(leaky_repo, capsys):
     assert {"path", "line", "rule", "fingerprint", "hint"} <= set(data["findings"][0])
     for value in secrets.values():
         assert value not in raw
+
+
+def test_json_output_is_utf8_safe_through_a_pipe(leaky_repo):
+    """On Windows a pipe gets the locale encoding (cp1252): "…" in `redacted` became byte 0x85."""
+    repo, _ = leaky_repo
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONUTF8"}
+    env["PYTHONIOENCODING"] = "cp1252"
+    out = subprocess.run([sys.executable, "-m", "agent_secrets", "scan", str(repo), "--format", "json", "--no-git"],
+                         capture_output=True, env=env).stdout
+    data = json.loads(out.decode("utf-8"))
+    assert any("…" in f["redacted"] for f in data["findings"])
 
 
 def test_github_annotations(leaky_repo, capsys, in_dir):
@@ -153,6 +166,19 @@ def test_list(leaky_repo, capsys, in_dir):
     assert main(["list"]) == 0
     listed = capsys.readouterr().out.split()
     assert sorted(listed) == [".claude/settings.local.json", ".mcp.json", "AGENTS.md"]
+
+
+def test_list_missing_path(tmp_path, capsys):
+    assert main(["list", str(tmp_path / "no-such-dir")]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "no such file or directory" in captured.err
+
+
+def test_list_single_file(leaky_repo, capsys):
+    repo, _ = leaky_repo
+    assert main(["list", str(repo / ".mcp.json")]) == 0
+    assert capsys.readouterr().out.split() == [(repo / ".mcp.json").as_posix()]
 
 
 @pytest.mark.skipif(not HAS_GIT, reason="git not installed")
